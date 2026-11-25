@@ -1,0 +1,2 @@
+duckdb  # fetch_overture.py
+numpy  # skylines in build_cafes.py
