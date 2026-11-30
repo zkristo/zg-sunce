@@ -33,7 +33,8 @@ const state = {
   cloud: null,
   selected: null,
   user: null, // { x, y } in data coordinates
-  panel: null, // 'cafe' | 'list' | 'info'
+  panel: null, // 'cafe' | 'search' | 'info'
+  query: '', // text in the search field
   ready: false, // map loaded, sun tests possible
   toastUntil: 0,
 };
@@ -237,15 +238,17 @@ function updateUI() {
   const count = $('count');
   count.hidden = !state.ready || night;
   const under = state.ready ? cafes.filter((c) => c.state === TREE).length : 0;
-  if (state.ready) count.textContent = `☀ ${cafes.filter((c) => c.state === SUN).length} od ${cafes.length} terasa na suncu`;
+  if (state.ready) chip(count, '☀️', `${cafes.filter((c) => c.state === SUN).length}/${cafes.length}`, 'terasa na suncu');
   $('under').hidden = !under || night;
-  $('under').textContent = `🌳 ${under} pod krošnjom`;
+  chip($('under'), '🌳', `${under}/${cafes.length}`, 'terasa pod krošnjom');
 
   const cloud = $('cloud'), cc = state.cloud;
   cloud.hidden = cc == null || !state.live || night;
   if (cc != null) {
-    cloud.textContent = cc >= 80 ? `☁ Oblačno (${cc} %) – sunca vjerojatno nema` : cc >= 40 ? `⛅ Djelomično oblačno (${cc} %)` : `Vedro (${cc} % oblaka)`;
-    cloud.classList.toggle('warn', cc >= 80);
+    // Icon and shade follow the sky: clear, a few clouds, mostly cloudy, overcast.
+    const level = cc < 20 ? 0 : cc < 50 ? 1 : cc < 80 ? 2 : 3;
+    chip(cloud, ['☀️', '🌤️', '⛅', '☁️'][level], `${cc} %`, ['vedro', 'malo oblaka', 'pretežno oblačno', 'oblačno – sunca vjerojatno nema'][level]);
+    cloud.className = `chip sky${level}`;
   }
 
   const banner = $('banner');
@@ -254,6 +257,13 @@ function updateUI() {
     banner.textContent = `Noć je – sunce izlazi ${d.tomorrow ? 'sutra ' : ''}u ${hhmm(d.sunrise)}. Klizačem pogledaj gdje će ga biti.`;
   }
   if (state.ready) renderPanel();
+}
+
+// A top bubble: icon and value centred on each other; the meaning in words for screen readers and long presses.
+function chip(e, icon, value, meaning) {
+  e.replaceChildren(el('i', { 'aria-hidden': 'true' }, icon), value);
+  e.title = `${value} ${meaning}`;
+  e.setAttribute('aria-label', e.title);
 }
 
 function toast(msg) {
@@ -318,33 +328,49 @@ function googleMapsUrl(c) {
     : `https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`;
 }
 
-function listPanel() {
+// Search: the nearest cafés while the field is empty, else the cafés whose names match, nearest first. The field
+// is made once and kept, so typing is not interrupted when the list is redrawn (every minute, or on the slider).
+const NEAREST = 30, MATCHES = 50;
+const fold = (t) => t.toLowerCase().replace(/đ/g, 'd').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+let searchField, searchList;
+function searchPanel() {
+  if (!searchField) {
+    searchList = el('div', {});
+    searchField = el('input', { type: 'search', placeholder: 'Traži kafić…', enterkeyhint: 'search', autocomplete: 'off', 'aria-label': 'Traži kafić' });
+    searchField.addEventListener('input', () => { state.query = searchField.value; renderSearchList(); });
+    searchField.addEventListener('keydown', (e) => { if (e.key === 'Enter') searchField.blur(); });
+  }
+  renderSearchList();
+  return [searchList, el('div', { class: 'searchbox' }, searchField)];
+}
+
+function renderSearchList() {
   const ref = state.user || { x: map.controls.target.x, y: -map.controls.target.z };
-  const nearest = (st) => cafes.filter((c) => c.state === st).sort((a, b) => Math.hypot(a.x - ref.x, a.y - ref.y) - Math.hypot(b.x - ref.x, b.y - ref.y));
-  const row = (c) => el('li', { onclick: () => select(c) },
+  const dist = (c) => Math.hypot(c.x - ref.x, c.y - ref.y);
+  const q = fold(state.query.trim());
+  const found = (q ? cafes.filter((c) => fold(c.name || '').includes(q)) : cafes).slice().sort((a, b) => dist(a) - dist(b));
+  const row = (c) => el('li', { onclick: () => { searchField.blur(); select(c); } },
     el('span', { class: 'dot ' + STATE_NAME[c.state] }),
     el('span', { class: 'name' }, c.name || 'Kafić bez imena'),
     el('span', { class: 'meta' }, `${forecast(c)} · ${distanceLabel(c)}`));
-  const sunny = nearest(SUN), under = nearest(TREE);
-  const out = [
-    el('h2', {}, `Na suncu (${sunny.length})`),
-    el('div', { class: 'sub' }, `${hhmm(state.time)} · poredano po udaljenosti od ${state.user ? 'tebe' : 'središta karte'}`),
-  ];
-  if (!sunny.length) out.push(el('p', {}, state.alt <= 0 ? 'Sunce je ispod obzora.' : 'Trenutno nijedna terasa nije na suncu.'));
-  out.push(el('ul', { class: 'cafelist' }, ...sunny.slice(0, 40).map(row)));
-  if (under.length) out.push(el('h2', {}, `Pod krošnjom (${under.length})`), el('ul', { class: 'cafelist' }, ...under.slice(0, 15).map(row)));
-  return out;
+  const from = state.user ? 'tebe' : 'središta karte';
+  const head = q
+    ? el('div', { class: 'sub' }, found.length ? `${found.length} ${found.length % 10 === 1 && found.length % 100 !== 11 ? 'kafić' : 'kafića'}, poredano po udaljenosti od ${from}` : 'Nijedan kafić nema to ime.')
+    : el('div', {}, el('h2', {}, 'Najbliži kafići'), el('div', { class: 'sub' }, `${hhmm(state.time)} · poredano po udaljenosti od ${from}`));
+  searchList.replaceChildren(head, el('ul', { class: 'cafelist' }, ...found.slice(0, q ? MATCHES : NEAREST).map(row)));
 }
 
 function renderPanel() {
   const panel = $('panel'), body = $('panel-body');
   panel.hidden = !state.panel;
-  $('btn-list').classList.toggle('active', state.panel === 'list');
+  $('btn-search').classList.toggle('active', state.panel === 'search');
   $('btn-info').classList.toggle('active', state.panel === 'info');
   if (!state.panel) return;
   const scroll = panel.scrollTop;
   if (state.panel === 'info') body.replaceChildren($('tpl-info').content.cloneNode(true));
-  else body.replaceChildren(...(state.panel === 'cafe' ? cafePanel(state.selected) : listPanel()));
+  else if (state.panel === 'cafe') body.replaceChildren(...cafePanel(state.selected));
+  else if (body.lastChild?.className === 'searchbox') renderSearchList(); // keep the field, and the keyboard, as they are
+  else body.replaceChildren(...searchPanel());
   panel.scrollTop = scroll;
 }
 
@@ -437,14 +463,19 @@ function bindUI() {
     applyTime();
   });
   $('clock').addEventListener('click', backToNow);
-  $('btn-list').addEventListener('click', () => openPanel(state.panel === 'list' ? null : 'list'));
+  $('btn-search').addEventListener('click', () => openPanel(state.panel === 'search' ? null : 'search'));
   $('btn-info').addEventListener('click', () => openPanel(state.panel === 'info' ? null : 'info'));
   $('panel-close').addEventListener('click', () => openPanel(null));
   $('btn-north').addEventListener('click', () => map.animateView({ theta: 0 }));
   $('btn-locate').addEventListener('click', locate);
 
   trackLayout();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    tick();
+    renderPanel();
+    map.requestRender();
+  });
 }
 
 function showUser(x, y) {

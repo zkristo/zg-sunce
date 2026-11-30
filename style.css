@@ -1,6 +1,6 @@
 :root {
   --bg: #e9edf2;
-  --card: rgba(255, 255, 255, 0.92);
+  --card: rgba(255, 255, 255, 0.97);
   --text: #1f2933;
   --muted: #66727f;
   --sun: #ffb800;
@@ -61,18 +61,30 @@ html, body {
   box-shadow: var(--shadow);
 }
 .chip {
-  padding: 6px 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px;
   font-size: 13px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   background: var(--card);
   border-radius: 999px;
   box-shadow: var(--shadow);
   white-space: nowrap;
 }
-.chip.warn { background: #fff4d6; }
+.chip i { font-style: normal; font-size: 15px; line-height: 1; }
+/* The cloud bubble darkens with the sky, so its white cloud stays visible. */
+.chip.sky0 { background: #d6ecff; }
+.chip.sky1 { background: #e3ebf3; }
+.chip.sky2 { background: #c3ccd6; }
+.chip.sky3 { background: #8995a3; color: #fff; }
+/* The title stays for screen readers and search engines only. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 #banner {
   position: fixed;
-  top: calc(var(--gap) + var(--safe-t) + 84px);
+  top: calc(var(--gap) + var(--safe-t) + 44px);
   left: var(--gap);
   right: var(--gap);
   padding: 9px 14px;
@@ -118,7 +130,6 @@ html, body {
   background: var(--card);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(6px);
 }
 #slider { display: block; width: 100%; height: 24px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -147,7 +158,6 @@ html, body {
   background: var(--card);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(6px);
   -webkit-overflow-scrolling: touch;
 }
 #panel[hidden], #loading[hidden], #banner[hidden], .chip[hidden] { display: none; }
@@ -187,6 +197,10 @@ html, body {
 .suntimes span.first { text-align: left; }
 .suntimes span.last { text-align: right; }
 
+/* Search: the field stays at the bottom of the panel while the list above it scrolls */
+.searchbox { position: sticky; bottom: -14px; margin: 8px -16px -14px; padding: 8px 16px 12px; background: #fff; border-radius: 0 0 var(--radius) var(--radius); }
+.searchbox input { width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: #eef1f4; color: var(--text); font: 16px/1.2 inherit; font-family: inherit; outline: none; }
+.searchbox input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cafelist { list-style: none; margin: 8px 0 0; padding: 0; }
 .cafelist li { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-top: 1px solid #e3e7ec; cursor: pointer; }
 .cafelist li:hover { background: rgba(0, 0, 0, 0.03); }
@@ -217,3 +231,4 @@ html, body {
   #panel { max-height: 36vh; }
   #tools { flex-direction: row; }
 }
+#top h1.visually-hidden { padding: 0; border: 0; box-shadow: none; }
