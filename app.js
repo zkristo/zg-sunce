@@ -147,6 +147,10 @@ function treeShaded(cafe, s) {
     if (!list) continue;
     for (const k of list) {
       if (!s.leaf && !t.evergreen[k]) continue;
+      if (t.conifer?.[k]) {
+        if (coneHit(t, k, ox, oy, oz, dx, dy, dz)) return true;
+        continue;
+      }
       // Ray against the crown ellipsoid, in the space where the crown is a unit sphere.
       const px = (ox - t.x[k]) / t.rh[k], py = (oy - t.y[k]) / t.rh[k], pz = (oz - t.z[k]) / t.rv[k];
       const c = px * px + py * py + pz * pz - 1;
@@ -157,6 +161,25 @@ function treeShaded(cafe, s) {
     }
   }
   return false;
+}
+
+// Ray against a conifer's cone (radius rh at the crown's bottom z - rv, a point at its top z + rv). Along the ray, its
+// distance from the tree's axis minus the cone's radius there is convex (a distance to a point minus a straight line),
+// so a few steps of ternary search find its lowest value: the ray hits the crown if that is not above zero.
+function coneHit(t, k, ox, oy, oz, dx, dy, dz) {
+  const bottom = t.z[k] - t.rv[k], top = t.z[k] + t.rv[k];
+  if (dz <= 0 || oz >= top) return false;
+  const gap = (d) => {
+    const z = oz + dz * d;
+    return Math.hypot(ox + dx * d - t.x[k], oy + dy * d - t.y[k]) - (t.rh[k] * (top - z)) / (top - bottom);
+  };
+  let lo = Math.max(0, (bottom - oz) / dz), hi = (top - oz) / dz;
+  for (let i = 0; i < 24; i++) {
+    const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+    if (gap(a) < gap(b)) hi = b;
+    else lo = a;
+  }
+  return gap((lo + hi) / 2) <= 0;
 }
 
 const stateAt = (cafe, s) => (!sunlit(cafe, s) ? SHADE : treeShaded(cafe, s) ? TREE : SUN);
