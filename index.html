@@ -6,8 +6,12 @@
   <title>Sunčane terase — gdje je sunce u zagrebačkim kafićima</title>
   <meta name="description" content="3D karta Zagreba u stvarnom vremenu: koji su kafići trenutno na suncu, a koji u sjeni.">
   <meta name="theme-color" content="#e9edf2">
+  <link rel="preconnect" href="https://zagreb-dedede.zvonimir-kristo.workers.dev" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preload" href="data/cafes.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/cafes.sky.bin" as="fetch" crossorigin>
   <!-- Raise ?v= on every release so phones do not keep an old copy (GitHub Pages caches for 10 min). -->
-  <link rel="stylesheet" href="style.css?v=35">
+  <link rel="stylesheet" href="style.css?v=36">
   <script type="importmap">
   {
     "imports": {
@@ -78,6 +82,6 @@
       naoblaka <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>
   </template>
 
-  <script type="module" src="app.js?v=35"></script>
+  <script type="module" src="app.js?v=36"></script>
 </body>
 </html>

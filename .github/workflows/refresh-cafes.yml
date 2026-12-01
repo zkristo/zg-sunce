@@ -30,13 +30,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet data/cafes.json; then
+          if git diff --quiet data/cafes.json data/cafes.sky.bin; then
             echo "Café list unchanged."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Refresh cafés from OpenStreetMap and Overture Maps" data/cafes.json
+          git commit -m "Refresh cafés from OpenStreetMap and Overture Maps" data/cafes.json data/cafes.sky.bin
           git push
           # Pushes made with the workflow token do not always start a Pages build, so ask for one.
           gh api -X POST "repos/${{ github.repository }}/pages/builds" || true

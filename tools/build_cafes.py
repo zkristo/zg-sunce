@@ -15,8 +15,8 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 
-from common import CACHE, Index, Terrain, core_bbox, load_building_tops, load_buildings, load_terrain, overpass, to_local, to_lonlat, write_json
-from skyline import Skylines, encode
+from common import CACHE, DATA, Index, Terrain, core_bbox, load_building_tops, load_buildings, load_terrain, overpass, to_local, write_json
+from skyline import Skylines, encode_delta
 
 OVERTURE = os.path.join(CACHE, "overture.places.json")  # written by tools/fetch_overture.py
 KEEP_CLEARANCE = 1.0  # m: points at least this far from any wall are left where they are
@@ -160,29 +160,29 @@ def main():
         x, y, was_moved = pt
         moved += was_moved
         stats[f"{src}: kept"] += 1
-        lon, lat = to_lonlat(x, y)
         cafes.append(
             {
                 "id": p["id"],
                 "name": p["name"],
-                "type": p["type"],
                 "x": round(x, 1),
                 "y": round(y, 1),
                 "z": round(terrain.at(x, y), 1),
-                "lat": round(lat, 6),
-                "lon": round(lon, 6),
-                "outdoor": p["outdoor"],
             }
         )
     cafes.sort(key=lambda c: c["id"])
     skylines = Skylines(parts, load_building_tops(), terrain)
+    sky_bytes = bytearray()
     for c in cafes:
-        # sky: 360 bytes (one per degree of compass direction, from north) = skyline angle × 2, base64
-        c["sky"] = encode(skylines.of(c["x"], c["y"], c["z"]))
+        # 360 delta-encoded bytes per café (one per degree from north) = skyline angle × 2
+        sky_bytes.extend(encode_delta(skylines.of(c["x"], c["y"], c["z"])))
     for k in sorted(stats):
         print(f"  {stats[k]:5d}  {k}")
     print(f"  {len(cafes)} cafés ({moved} moved out of buildings)")
-    write_json("cafes.json", cafes)
+    write_json("cafes.json", [[c["id"], c["name"], c["x"], c["y"], c["z"]] for c in cafes])
+    sky_path = os.path.join(DATA, "cafes.sky.bin")
+    with open(sky_path, "wb") as f:
+        f.write(sky_bytes)
+    print(f"  wrote data/cafes.sky.bin: {os.path.getsize(sky_path) / 1024:.0f} KB")
 
 
 if __name__ == "__main__":

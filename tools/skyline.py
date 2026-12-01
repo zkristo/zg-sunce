@@ -120,3 +120,12 @@ def encode(sky):
     """One byte per bin, round(angle in degrees × 2), as base64 for cafes.json."""
     steps = np.clip(np.round(np.degrees(np.maximum(sky, 0)) * STEPS_PER_DEGREE), 0, 255).astype(np.uint8)
     return base64.b64encode(steps.tobytes()).decode()
+
+
+def encode_delta(sky):
+    """360 bytes (one per degree): modular delta of round(angle in degrees × 2), for cafes.sky.bin."""
+    steps = np.clip(np.round(np.degrees(np.maximum(sky, 0)) * STEPS_PER_DEGREE), 0, 255).astype(np.uint8)
+    delta = np.empty_like(steps)
+    delta[0] = steps[0]
+    delta[1:] = (steps[1:].astype(np.int16) - steps[:-1].astype(np.int16)) & 255
+    return delta.tobytes()

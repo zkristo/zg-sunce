@@ -97,23 +97,28 @@ const pxScale = (px) => (px / innerHeight) * 2 * Math.tan((map.camera.fov * DEG)
 const DOT_PX = [11, 12, 15]; // shade, tree, sun at the reference zoom
 const DOT_ZOOM_REF = 700; // m from camera to pivot where dots have DOT_PX
 const DOT_ZOOM_RANGE = [0.3, 1.8]; // smallest and largest factor on DOT_PX
+const stateCounts = [0, 0, 0];
 let dotZoom = 0;
 const zoomFactor = () => Math.min(DOT_ZOOM_RANGE[1], Math.max(DOT_ZOOM_RANGE[0], Math.sqrt(DOT_ZOOM_REF / map.camera.position.distanceTo(map.controls.target))));
-function styleMarkers() {
-  dotZoom = zoomFactor();
-  const filled = [0, 0, 0];
+
+function updateMarkerStates() {
+  stateCounts[0] = stateCounts[1] = stateCounts[2] = 0;
   for (const d of dots) {
     if (!d.geometry.attributes.position) d.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cafes.length * 3), 3));
   }
   for (const c of cafes) {
     const attr = dots[c.state].geometry.attributes.position;
-    attr.setXYZ(filled[c.state]++, c.pos.x, c.pos.y, c.pos.z);
+    attr.setXYZ(stateCounts[c.state]++, c.pos.x, c.pos.y, c.pos.z);
   }
   dots.forEach((d, st) => {
     d.geometry.attributes.position.needsUpdate = true;
-    d.geometry.setDrawRange(0, filled[st]);
-    d.material.size = DOT_PX[st] * dotZoom; // CSS pixels
+    d.geometry.setDrawRange(0, stateCounts[st]);
   });
+}
+
+function updateMarkerSizes() {
+  dotZoom = zoomFactor();
+  dots.forEach((d, st) => { d.material.size = DOT_PX[st] * dotZoom; }); // CSS pixels
   ringSprite.scale.setScalar(pxScale(Math.max(2 * DOT_PX[SUN] * dotZoom + 4, 16)));
   userSprite.scale.setScalar(pxScale(16));
 }
@@ -130,34 +135,55 @@ function sunlit(cafe, s) {
 
 // Does a tree crown (the map's trees) stand between the terrace and the sun?
 const treeCells = new Set();
+const TREE_PAD = 9; // m (> max crown radius 8.5 m)
+const TREE_STEP = 12; // m along the ground track of the ray
+let evergreenGrid = null;
+function getEvergreenGrid(t) {
+  if (!evergreenGrid) {
+    evergreenGrid = new Map();
+    for (const [key, list] of t.grid) {
+      const ev = list.filter((k) => t.evergreen[k]);
+      if (ev.length) evergreenGrid.set(key, ev);
+    }
+  }
+  return evergreenGrid;
+}
+
 function treeShaded(cafe, s) {
   const t = map.trees;
   if (!t) return false;
+  const grid = s.leaf ? t.grid : getEvergreenGrid(t);
   const ox = cafe.x, oy = cafe.y, oz = cafe.z + EYE, cell = t.cell;
   const dx = s.dir.x, dy = -s.dir.z, dz = s.dir.y, flat = Math.hypot(dx, dy) || 1e-9;
-  // Cells along the ground track of the ray, until it has climbed above the tallest tree.
-  const reach = Math.min(TREE_REACH, (30 * flat) / Math.max(dz, 1e-3));
+  const ux = dx / flat, uy = dy / flat;
+  // Cells within crown radius along the ground track of the ray, until it has climbed above the tallest tree.
+  const reach = Math.min(TREE_REACH, (30 * flat) / Math.max(dz, 1e-3)) + TREE_PAD;
   treeCells.clear();
-  for (let d = 0; d <= reach + cell; d += cell) {
-    const i = Math.floor((ox + (dx / flat) * d) / cell), j = Math.floor((oy + (dy / flat) * d) / cell);
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) treeCells.add(t.key(i + a, j + b));
-  }
+  const addRow = (d) => {
+    const px = ox + ux * d, py = oy + uy * d;
+    treeCells.add(t.key(Math.floor(px / cell), Math.floor(py / cell)));
+    treeCells.add(t.key(Math.floor((px - uy * TREE_PAD) / cell), Math.floor((py + ux * TREE_PAD) / cell)));
+    treeCells.add(t.key(Math.floor((px + uy * TREE_PAD) / cell), Math.floor((py - ux * TREE_PAD) / cell)));
+  };
+  for (let d = -TREE_PAD; d < reach; d += TREE_STEP) addRow(d);
+  addRow(reach);
   for (const key of treeCells) {
-    const list = t.grid.get(key);
+    const list = grid.get(key);
     if (!list) continue;
-    for (const k of list) {
-      if (!s.leaf && !t.evergreen[k]) continue;
+    for (let idx = 0; idx < list.length; idx++) {
+      const k = list[idx];
       if (t.conifer?.[k]) {
         if (coneHit(t, k, ox, oy, oz, dx, dy, dz)) return true;
         continue;
       }
       // Ray against the crown ellipsoid, in the space where the crown is a unit sphere.
-      const px = (ox - t.x[k]) / t.rh[k], py = (oy - t.y[k]) / t.rh[k], pz = (oz - t.z[k]) / t.rv[k];
+      const rh = t.rh[k], rv = t.rv[k];
+      const px = (ox - t.x[k]) / rh, py = (oy - t.y[k]) / rh, pz = (oz - t.z[k]) / rv;
       const c = px * px + py * py + pz * pz - 1;
       if (c <= 0) return true;
-      const ux = dx / t.rh[k], uy = dy / t.rh[k], uz = dz / t.rv[k];
-      const b = px * ux + py * uy + pz * uz;
-      if (b < 0 && b * b - (ux * ux + uy * uy + uz * uz) * c >= 0) return true;
+      const rdx = dx / rh, rdy = dy / rh, rdz = dz / rv;
+      const b = px * rdx + py * rdy + pz * rdz;
+      if (b < 0 && b * b - (rdx * rdx + rdy * rdy + rdz * rdz) * c >= 0) return true;
     }
   }
   return false;
@@ -200,11 +226,19 @@ function computeDay(t) {
 }
 
 // State of one café at every slider step of the day (cached).
+function getDaySun(d) {
+  if (!d.sun) {
+    d.sun = new Array(d.n);
+    for (let i = 0; i < d.n; i++) d.sun[i] = map.sunAt(new Date(d.start + i * STEP));
+  }
+  return d.sun;
+}
+
 function schedule(cafe) {
-  const key = cafe.id + state.day.key;
+  const d = state.day, key = cafe.id + d.key;
   if (!schedules.has(key)) {
-    const s = new Array(state.day.n);
-    for (let i = 0; i < s.length; i++) s[i] = stateAt(cafe, map.sunAt(new Date(state.day.start + i * STEP)));
+    const sun = getDaySun(d), s = new Array(d.n);
+    for (let i = 0; i < s.length; i++) s[i] = stateAt(cafe, sun[i]);
     schedules.set(key, s);
   }
   return schedules.get(key);
@@ -228,7 +262,7 @@ function applyTime() {
   state.alt = s.alt;
   if (state.ready) {
     for (const c of cafes) c.state = stateAt(c, s);
-    styleMarkers();
+    updateMarkerStates();
   }
   updateUI();
   map.requestRender();
@@ -260,8 +294,8 @@ function updateUI() {
 
   const count = $('count');
   count.hidden = !state.ready || night;
-  const under = state.ready ? cafes.filter((c) => c.state === TREE).length : 0;
-  if (state.ready) chip(count, '☀️', `${cafes.filter((c) => c.state === SUN).length}/${cafes.length}`, 'terasa na suncu');
+  const under = state.ready ? stateCounts[TREE] : 0;
+  if (state.ready) chip(count, '☀️', `${stateCounts[SUN]}/${cafes.length}`, 'terasa na suncu');
   $('under').hidden = !under || night;
   chip($('under'), '🌳', `${under}/${cafes.length}`, 'terasa pod krošnjom');
 
@@ -277,13 +311,17 @@ function updateUI() {
   const banner = $('banner');
   if (Date.now() >= state.toastUntil) {
     banner.hidden = !(night && state.live);
-    banner.textContent = `Noć je – sunce izlazi ${d.tomorrow ? 'sutra ' : ''}u ${hhmm(d.sunrise)}. Klizačem pogledaj gdje će ga biti.`;
+    const msg = `Noć je – sunce izlazi ${d.tomorrow ? 'sutra ' : ''}u ${hhmm(d.sunrise)}. Klizačem pogledaj gdje će ga biti.`;
+    if (banner.textContent !== msg) banner.textContent = msg;
   }
   if (state.ready) renderPanel();
 }
 
 // A top bubble: icon and value centred on each other; the meaning in words for screen readers and long presses.
 function chip(e, icon, value, meaning) {
+  const key = `${icon}|${value}|${meaning}`;
+  if (e._chip === key) return;
+  e._chip = key;
   e.replaceChildren(el('i', { 'aria-hidden': 'true' }, icon), value);
   e.title = `${value} ${meaning}`;
   e.setAttribute('aria-label', e.title);
@@ -302,6 +340,7 @@ function distanceLabel(c) {
   return m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
 }
 
+let renderedPanelKey = null, lastSearchSlot = null, cafeDistEl = null, cafeNeedleEl = null;
 function cafePanel(c) {
   const s = schedule(c), d = state.day, n = s.length;
   // Stretches of sun and tree shade over the day as a hard-edged gradient.
@@ -312,10 +351,12 @@ function cafePanel(c) {
   }
   const pos = (state.time - d.start) / (n * STEP);
   const bar = el('div', { class: 'daybar', style: `background-image:linear-gradient(90deg,${stops.join(',')})` });
-  if (pos >= 0 && pos <= 1) bar.append(el('i', { style: `left:${pos * 100}%` }));
+  cafeNeedleEl = el('i', { style: `left:${pos * 100}%;${pos >= 0 && pos <= 1 ? '' : 'display:none'}` });
+  bar.append(cafeNeedleEl);
+  cafeDistEl = el('div', { class: 'dist' }, distanceLabel(c));
   return [
     el('h2', { class: 'name' }, c.name || 'Kafić bez imena'),
-    el('div', { class: 'dist' }, distanceLabel(c)),
+    cafeDistEl,
     bar,
     sunTimes(s, d),
     el('div', { class: 'links' }, el('a', { href: googleMapsUrl(c), target: '_blank', rel: 'noopener' }, 'Google karte')),
@@ -343,12 +384,23 @@ function sunTimes(s, d) {
     el('span', { class: f < LABEL_WIDTH / 2 ? 'first' : f > 1 - LABEL_WIDTH / 2 ? 'last' : '', style: `left:${span(f)[0] * 100}%` }, hhmm(t))));
 }
 
+function geoMeters(lat0) {
+  const phi = lat0 * DEG;
+  return {
+    mLon: 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi),
+    mLat: 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi),
+  };
+}
+
 // Google Maps searched for the café's name at its spot, which opens the café's own page (busyness, reviews) rather
 // than a bare pin; cafés without a name fall back to the coordinates.
 function googleMapsUrl(c) {
+  const { mLon, mLat } = geoMeters(map.geo.lat0);
+  const lon = (map.geo.lon0 + c.x / mLon).toFixed(6);
+  const lat = (map.geo.lat0 + c.y / mLat).toFixed(6);
   return c.name
-    ? `https://www.google.com/maps/search/${encodeURIComponent(c.name)}/@${c.lat},${c.lon},19z`
-    : `https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`;
+    ? `https://www.google.com/maps/search/${encodeURIComponent(c.name)}/@${lat},${lon},19z`
+    : `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
 }
 
 // Search: the nearest cafés while the field is empty, else the cafés whose names match, nearest first. The field
@@ -369,9 +421,13 @@ function searchPanel() {
 
 function renderSearchList() {
   const ref = state.user || { x: map.controls.target.x, y: -map.controls.target.z };
-  const dist = (c) => Math.hypot(c.x - ref.x, c.y - ref.y);
   const q = fold(state.query.trim());
-  const found = (q ? cafes.filter((c) => fold(c.name || '').includes(q)) : cafes).slice().sort((a, b) => dist(a) - dist(b));
+  const matches = q ? cafes.filter((c) => c.folded.includes(q)) : cafes;
+  for (let i = 0; i < matches.length; i++) {
+    const c = matches[i], dx = c.x - ref.x, dy = c.y - ref.y;
+    c._d2 = dx * dx + dy * dy;
+  }
+  const found = matches.slice().sort((a, b) => a._d2 - b._d2);
   const row = (c) => el('li', { onclick: () => { searchField.blur(); select(c); } },
     el('span', { class: 'dot ' + STATE_NAME[c.state] }),
     el('span', { class: 'name' }, c.name || 'Kafić bez imena'),
@@ -381,6 +437,7 @@ function renderSearchList() {
     ? el('div', { class: 'sub' }, found.length ? `${found.length} ${found.length % 10 === 1 && found.length % 100 !== 11 ? 'kafić' : 'kafića'}, poredano po udaljenosti od ${from}` : 'Nijedan kafić nema to ime.')
     : el('div', {}, el('h2', {}, 'Najbliži kafići'), el('div', { class: 'sub' }, `${hhmm(state.time)} · poredano po udaljenosti od ${from}`));
   searchList.replaceChildren(head, el('ul', { class: 'cafelist' }, ...found.slice(0, q ? MATCHES : NEAREST).map(row)));
+  lastSearchSlot = `${state.day.key}:${Math.floor((state.time - state.day.start) / STEP)}`;
 }
 
 function renderPanel() {
@@ -388,12 +445,39 @@ function renderPanel() {
   panel.hidden = !state.panel;
   $('btn-search').classList.toggle('active', state.panel === 'search');
   $('btn-info').classList.toggle('active', state.panel === 'info');
-  if (!state.panel) return;
+  if (!state.panel) {
+    renderedPanelKey = null;
+    cafeDistEl = cafeNeedleEl = null;
+    return;
+  }
   const scroll = panel.scrollTop;
-  if (state.panel === 'info') body.replaceChildren($('tpl-info').content.cloneNode(true));
-  else if (state.panel === 'cafe') body.replaceChildren(...cafePanel(state.selected));
-  else if (body.lastChild?.className === 'searchbox') renderSearchList(); // keep the field, and the keyboard, as they are
-  else body.replaceChildren(...searchPanel());
+  if (state.panel === 'info') {
+    if (renderedPanelKey === 'info') return;
+    body.replaceChildren($('tpl-info').content.cloneNode(true));
+    renderedPanelKey = 'info';
+  } else if (state.panel === 'cafe') {
+    const key = `cafe:${state.selected.id}:${state.day.key}`;
+    if (renderedPanelKey === key && cafeNeedleEl) {
+      const dist = distanceLabel(state.selected);
+      if (cafeDistEl.textContent !== dist) cafeDistEl.textContent = dist;
+      const pos = (state.time - state.day.start) / (schedule(state.selected).length * STEP);
+      if (pos >= 0 && pos <= 1) {
+        cafeNeedleEl.style.display = '';
+        cafeNeedleEl.style.left = `${pos * 100}%`;
+      } else {
+        cafeNeedleEl.style.display = 'none';
+      }
+      return;
+    }
+    body.replaceChildren(...cafePanel(state.selected));
+    renderedPanelKey = key;
+  } else if (body.lastChild?.className === 'searchbox' && renderedPanelKey === 'search') {
+    const slotKey = `${state.day.key}:${Math.floor((state.time - state.day.start) / STEP)}`;
+    if (!timeTween || slotKey !== lastSearchSlot) renderSearchList(); // keep the field, and the keyboard, as they are
+  } else {
+    body.replaceChildren(...searchPanel());
+    renderedPanelKey = 'search';
+  }
   panel.scrollTop = scroll;
 }
 
@@ -422,6 +506,7 @@ function backToNow() {
   if (state.live || timeTween) return;
   const from = +state.time, gap = Math.abs(+now() - from) / (state.day.n * STEP);
   timeTween = { t0: performance.now(), from, ms: Math.min(1400, 450 + 900 * gap) };
+  map.requestRender();
 }
 
 function stepTimeTween() {
@@ -454,20 +539,34 @@ function trackLayout() {
 
 // ---------- interaction ----------
 
+let projected = null;
+const pickVec = new THREE.Vector3();
+function ensureProjected() {
+  if (projected) return projected;
+  projected = [];
+  const w = innerWidth, h = innerHeight;
+  for (let i = 0; i < cafes.length; i++) {
+    const c = cafes[i];
+    pickVec.copy(c.pos).project(map.camera);
+    if (pickVec.z < -1 || pickVec.z > 1 || Math.abs(pickVec.x) > 1.05 || Math.abs(pickVec.y) > 1.05) continue;
+    projected.push({ c, x: ((pickVec.x + 1) / 2) * w, y: ((1 - pickVec.y) / 2) * h });
+  }
+  return projected;
+}
+
 function pick(clientX, clientY) {
-  const v = new THREE.Vector3();
   let best = null, bestD = coarse ? 30 : 20;
-  for (const c of cafes) {
-    v.copy(c.pos).project(map.camera);
-    if (v.z > 1) continue;
-    const d = Math.hypot(((v.x + 1) / 2) * innerWidth - clientX, ((1 - v.y) / 2) * innerHeight - clientY) - (c.state === SUN ? 4 : 0);
-    if (d < bestD) { best = c; bestD = d; }
+  const list = ensureProjected();
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    const d = Math.hypot(p.x - clientX, p.y - clientY) - (p.c.state === SUN ? 4 : 0);
+    if (d < bestD) { best = p.c; bestD = d; }
   }
   return best;
 }
 
 function bindUI() {
-  let down = null;
+  let down = null, hoverRaf = 0, hoverX = 0, hoverY = 0;
   canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
   canvas.addEventListener('pointerup', (e) => {
     if (!down || !state.ready || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8 || performance.now() - down.t > 600) return;
@@ -476,7 +575,15 @@ function bindUI() {
     else if (state.panel === 'cafe') openPanel(null);
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'mouse' && e.buttons === 0 && state.ready) canvas.style.cursor = pick(e.clientX, e.clientY) ? 'pointer' : '';
+    if (e.pointerType !== 'mouse' || e.buttons !== 0 || !state.ready) return;
+    hoverX = e.clientX;
+    hoverY = e.clientY;
+    if (!hoverRaf) {
+      hoverRaf = requestAnimationFrame(() => {
+        hoverRaf = 0;
+        canvas.style.cursor = pick(hoverX, hoverY) ? 'pointer' : '';
+      });
+    }
   });
 
   $('slider').addEventListener('input', (e) => {
@@ -496,6 +603,7 @@ function bindUI() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     tick();
+    if (Date.now() - lastCloudAt >= 15 * 60 * 1000) updateCloud();
     renderPanel();
     map.requestRender();
   });
@@ -517,10 +625,11 @@ function getFix() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(null);
     navigator.geolocation.getCurrentPosition((p) => {
-      const lat0 = map ? map.geo.lat0 : 45.8131, lon0 = map ? map.geo.lon0 : 15.9772, phi = lat0 * DEG;
+      const lat0 = map ? map.geo.lat0 : 45.8131, lon0 = map ? map.geo.lon0 : 15.9772;
+      const { mLon, mLat } = geoMeters(lat0);
       resolve({
-        x: (p.coords.longitude - lon0) * (111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi)),
-        y: (p.coords.latitude - lat0) * (111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi)),
+        x: (p.coords.longitude - lon0) * mLon,
+        y: (p.coords.latitude - lat0) * mLat,
       });
     }, () => resolve(null), { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
   });
@@ -548,10 +657,14 @@ function tick(force) {
   applyTime();
 }
 
+let lastCloudAt = 0;
 async function updateCloud() {
+  if (document.hidden) return;
   try {
     const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${map.geo.lat0}&longitude=${map.geo.lon0}&current=cloud_cover`);
+    if (!r.ok) return;
     state.cloud = Math.round((await r.json()).current.cloud_cover);
+    lastCloudAt = Date.now();
     updateUI();
   } catch { /* the cloud chip is optional */ }
 }
@@ -559,35 +672,65 @@ async function updateCloud() {
 // ---------- start ----------
 
 async function main() {
-  // Start where the user is: ask for the position right away (the first visit shows the browser's prompt). With
-  // permission already given the fix comes quickly, so the map waits a moment for it and opens right there.
+  // Start loading the map module and café data immediately while geolocation runs in parallel.
   const firstFix = getFix();
-  const granted = await navigator.permissions?.query({ name: 'geolocation' }).then((r) => r.state === 'granted', () => false);
-  const early = granted ? await Promise.race([firstFix, new Promise((r) => setTimeout(r, 2000, null))]) : null;
-  const { createMap } = await import(MAP_URL);
+  const mapModReq = import(MAP_URL);
+  const cafesReq = fetch('data/cafes.json').then((r) => { if (!r.ok) throw new Error('cafes'); return r.json(); });
+  const skyReq = fetch('data/cafes.sky.bin').then((r) => { if (!r.ok) throw new Error('sky'); return r.arrayBuffer(); });
+  const earlyView = (navigator.permissions?.query({ name: 'geolocation' }).then((r) => r.state === 'granted', () => false) ?? Promise.resolve(false))
+    .then((granted) => (granted ? Promise.race([firstFix, new Promise((r) => setTimeout(r, 1500, null))]) : null))
+    .then((early) => (early && Math.hypot(early.x, early.y) < 12000 ? { x: early.x, y: early.y, dist: 700 } : {}));
+  const { createMap } = await mapModReq;
   const tiles = params.get('tiles');
-  [map, cafes] = await Promise.all([
-    createMap({ canvas, ...(tiles && { tiles }), ...(early && Math.hypot(early.x, early.y) < 12000 && { view: { x: early.x, y: early.y, dist: 700 } }) }),
-    fetch('data/cafes.json').then((r) => { if (!r.ok) throw new Error('cafes'); return r.json(); }),
+  let rawCafes, skyBufRaw;
+  [map, rawCafes, skyBufRaw] = await Promise.all([
+    createMap({ canvas, ...(tiles && { tiles }), view: earlyView }),
+    cafesReq,
+    skyReq,
   ]);
   map.scene.add(markers, ringSprite, userSprite);
 
-  for (const c of cafes) {
-    c.sky = Uint8Array.from(atob(c.sky), (ch) => ch.charCodeAt(0));
-    c.state = SHADE;
-    c.pos = new THREE.Vector3(c.x, c.z + 2, -c.y);
-  }
+  const skyBuf = new Uint8Array(skyBufRaw);
+  cafes = rawCafes.map(([id, name, x, y, z], i) => {
+    const off = i * 360;
+    let acc = 0;
+    for (let k = 0; k < 360; k++) {
+      acc = (acc + skyBuf[off + k]) & 255;
+      skyBuf[off + k] = acc;
+    }
+    return {
+      id,
+      name,
+      folded: fold(name || ''),
+      x,
+      y,
+      z,
+      sky: skyBuf.subarray(off, off + 360),
+      state: SHADE,
+      pos: new THREE.Vector3(x, z + 2, -y),
+    };
+  });
 
+  const needleEl = $('needle');
+  let lastAzimuth = NaN;
   map.onFrame(stepTimeTween);
   map.onRender(() => {
-    if (Math.abs(zoomFactor() - dotZoom) > 0.01) styleMarkers();
-    $('needle').style.transform = `rotate(${map.controls.getAzimuthalAngle()}rad)`;
+    projected = null;
+    if (Math.abs(zoomFactor() - dotZoom) > 0.01) updateMarkerSizes();
+    const az = map.controls.getAzimuthalAngle();
+    if (Math.abs(az - lastAzimuth) > 1e-4) {
+      lastAzimuth = az;
+      needleEl.style.transform = `rotate(${az}rad)`;
+    }
   });
-  map.onResize(styleMarkers);
+  map.onResize(() => {
+    projected = null;
+    updateMarkerSizes();
+  });
   state.ready = true;
   markers.visible = true;
   bindUI();
-  styleMarkers();
+  updateMarkerSizes();
   tick(true);
   $('loading').hidden = true;
   // Outside the map (or no answer) the view stays on the centre, without a message.
