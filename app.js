@@ -4,8 +4,8 @@ import SunCalc from 'suncalc';
 // The 3D map itself (ground, buildings, trees, light, shadows, camera) comes from zagreb-dedede; this app adds the
 // cafés, their sun and shade, the time bar and the panels. ?map=… loads the map module from elsewhere (testing).
 const params = new URLSearchParams(location.search);
-// The dev site (zg-sunce-dev) uses the map's dev-branch preview and keeps a speed log (also with ?log): a "Log" button
-// downloads it.
+// The dev site (zg-sunce-dev) uses the map's dev-branch preview and keeps a speed log: a "Log" button downloads it. The
+// live site has neither.
 const DEV = location.pathname.startsWith('/zg-sunce-dev/');
 const MAP_HOST = DEV
   ? 'https://dev-zagreb-dedede.zvonimir-kristo.workers.dev' : 'https://zagreb-dedede.zvonimir-kristo.workers.dev';
@@ -746,7 +746,7 @@ async function main() {
   const ground1 = params.get('ground1');
   let rawCafes, skyBufRaw;
   [map, rawCafes, skyBufRaw] = await Promise.all([
-    createMap({ canvas, ...(tiles && { tiles }), ...(ground1 && { ground1 }), view: earlyView, log: DEV || params.has('log'), dev: DEV }),
+    createMap({ canvas, ...(tiles && { tiles }), ...(ground1 && { ground1 }), view: earlyView, log: DEV, dev: DEV }),
     cafesReq,
     skyReq,
   ]);
@@ -816,7 +816,7 @@ main().catch((e) => {
   $('loading').textContent = 'Greška pri učitavanju karte. Pokušaj osvježiti stranicu.';
 });
 
-// Log (dev site or ?log): the map module keeps it; the app adds its own work, and a "Log" button downloads it as a
+// Log (dev site only): the map module keeps it; the app adds its own work, and a "Log" button downloads it as a
 // text file the user sends back for analysis.
 function setupLog() {
   const log = map.logEvent;
